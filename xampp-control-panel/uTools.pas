@@ -148,7 +148,7 @@ var
 procedure LoadSettings;
 procedure SaveSettings;
 procedure GetSubDirectories(const directory : string; list : TStrings);
-procedure RegisterEarlyShutdown;
+procedure RegisterLogoffPriority;
 function FindMatchText(Strings: TStrings; const SubStr: string): Integer;
 function GetWinDir: string;
 function IsWindowsAdmin: boolean;
@@ -163,9 +163,9 @@ function TerminateProcessByID(ProcessID: Cardinal): Boolean;
 function RemoveWhiteSpace(const s: string): string;
 function RemoveDuplicatePorts(s: string): string;
 function CompareStrings(List: TStringList; Index1, Index2: Integer): Integer;
-function IsSystemEndingSession: Boolean;
-function SetShutdownBlockReason(Wnd: HWND; const Reason: string): Boolean;
-function ClearShutdownBlockReason(Wnd: HWND): Boolean;
+function IsOperatingSystemEndingSession: Boolean;
+function SetLogoffBlockReason(Wnd: HWND; const Reason: string): Boolean;
+function ClearLogoffBlockReason(Wnd: HWND): Boolean;
 
 implementation
 
@@ -711,22 +711,23 @@ begin
     Result := 'en';
 end;
 
-procedure RegisterEarlyShutdown;
+procedure RegisterLogoffPriority;
 begin
+  // Notify us before standard apps ($280 default); $3FF is the highest user-application priority tier ($000-$4FF range)
   SetProcessShutdownParameters($3FF, 0);
 end;
 
-function IsSystemEndingSession: Boolean;
+function IsOperatingSystemEndingSession: Boolean;
 begin
   Result := GetSystemMetrics(SM_SHUTTINGDOWN) <> 0;
 end;
 
-function SetShutdownBlockReason(Wnd: HWND; const Reason: string): Boolean;
+function SetLogoffBlockReason(Wnd: HWND; const Reason: string): Boolean;
 begin
   Result := ShutdownBlockReasonCreate(Wnd, PChar(Reason));
 end;
 
-function ClearShutdownBlockReason(Wnd: HWND): Boolean;
+function ClearLogoffBlockReason(Wnd: HWND): Boolean;
 begin
   Result := ShutdownBlockReasonDestroy(Wnd);
 end;

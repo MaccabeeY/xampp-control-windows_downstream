@@ -8,16 +8,16 @@ type
   tMySQL = class(tBaseModule)
   private
     GracefulShutdownState: Cardinal;
-    function SendShutdownSignal(pPID: Integer): Boolean;
-    function HasShutdownSucceeded: Boolean;
+    function SendGracefulShutdownSignal(pPID: Integer): Boolean;
+    function HasGracefulShutdownSucceeded: Boolean;
     procedure StopByUser;
-    procedure StopBySystemLogoff;
+    procedure StopByOperatingSystemLogoff;
   public
     OldPIDs, OldPorts: string;
     GlobalStatus: string;
-    function PermitSystemLogoff: Boolean;
+    function PermitOperatingSystemLogoff: Boolean;
     function GetLogoffBlockReason: string;
-    procedure MonitorGracefulShutdown;
+    procedure ResolveGracefulShutdown;
     procedure ServiceInstall; override;
     procedure ServiceUnInstall; override;
     procedure Start; override;
@@ -275,7 +275,7 @@ begin
   end;
 end;
 
-function tMySQL.SendShutdownSignal(pPID: Integer): Boolean;
+function tMySQL.SendGracefulShutdownSignal(pPID: Integer): Boolean;
 var
   SessionID: Cardinal;
   hEvent: THandle;
@@ -295,7 +295,7 @@ begin
   end;
 end;
 
-function tMySQL.HasShutdownSucceeded: Boolean;
+function tMySQL.HasGracefulShutdownSucceeded: Boolean;
 var
   i, pPID: integer;
   ExitCode: Cardinal;
@@ -315,13 +315,13 @@ begin
   end;
 end;
 
-function tMySQL.PermitSystemLogoff: Boolean;
+function tMySQL.PermitOperatingSystemLogoff: Boolean;
 begin
   // Only guard standalone MySQL; Windows SCM handles service shutdown cleanly on its own
   if isRunning and not (isService and Config.EnableServices.MySQL) then
   begin
     Stop;
-    Result := HasShutdownSucceeded;
+    Result := HasGracefulShutdownSucceeded;
     if Result then
     begin
       AddLog(Format(_('Graceful %s shutdown successful'), [cModuleName]));
@@ -342,7 +342,7 @@ begin
     Result := _('Shutting down MariaDB/MySQL gracefully...');
 end;
 
-procedure tMySQL.MonitorGracefulShutdown;
+procedure tMySQL.ResolveGracefulShutdown;
 var
   i, pPID: integer;
   hProc: THandle;
@@ -362,11 +362,11 @@ begin
     Exit;
 
   for i := 0 to PIDList.Count - 1 do
-    SendShutdownSignal(integer(PIDList[i]));
+    SendGracefulShutdownSignal(integer(PIDList[i]));
 
   if (GetTickCount - GracefulShutdownState) >= cGracefulShutdownWait then
   begin
-    if not IsSystemEndingSession then
+    if not IsOperatingSystemEndingSession then
     begin
       for i := 0 to PIDList.Count - 1 do
       begin
@@ -407,8 +407,8 @@ begin
     if GracefulShutdownState <= cGracefulShutdownTimedOut then
       GracefulShutdownState := GetTickCount;
   end;
-  if IsSystemEndingSession then
-    StopBySystemLogoff
+  if IsOperatingSystemEndingSession then
+    StopByOperatingSystemLogoff
   else if AlreadyStopping and not (isService and Config.EnableServices.MySQL) then
   begin
     if PIDList.Count > 0 then
@@ -463,14 +463,14 @@ begin
       pPID := integer(PIDList[i]);
       AddLog(_('Attempting to stop') + ' ' + cModuleName + ' ' + Format('(PID: %d)', [pPID]));
       AddLog(Format(_('Requesting graceful %s shutdown (PID: %d)...'), [cModuleName, pPID]));
-      SendShutdownSignal(pPID);
+      SendGracefulShutdownSignal(pPID);
     end;
   end
   else
     AddLog(_('No PIDs found?!'));
 end;
 
-procedure tMySQL.StopBySystemLogoff;
+procedure tMySQL.StopByOperatingSystemLogoff;
 var
   i, pPID: integer;
   hProc: THandle;
@@ -482,7 +482,7 @@ begin
       pPID := integer(PIDList[i]);
       AddLog(_('Attempting to stop') + ' ' + cModuleName + ' ' + Format('(PID: %d)', [pPID]));
       AddLog(Format(_('Requesting graceful %s shutdown (PID: %d)...'), [cModuleName, pPID]));
-      if SendShutdownSignal(pPID) then
+      if SendGracefulShutdownSignal(pPID) then
       begin
         hProc := OpenProcess(SYNCHRONIZE, False, pPID);
         if hProc <> 0 then

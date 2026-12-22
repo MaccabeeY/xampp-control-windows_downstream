@@ -161,7 +161,7 @@ type
     FileZilla: tFileZilla;
     Mercury: tMercury;
     Tomcat: tTomcat;
-    ShutdownBlockActive: Boolean;
+    LogoffBlockActive: Boolean;
     function TryGuessXamppVersion: string;
     procedure EditConfigLogs(ConfigFile: string);
     procedure GeneralPUClear;
@@ -946,7 +946,7 @@ end;
 
 procedure TfMain.FormCloseQuery(Sender: TObject; var CanClose: Boolean);
 begin
-  if IsSystemEndingSession then
+  if IsOperatingSystemEndingSession then
   begin
     CanClose := True;
   end
@@ -995,7 +995,7 @@ begin
   if (Config.WindowSettings.Height <> -1) then
     self.Height := Config.WindowSettings.Height;
 
-  RegisterEarlyShutdown; // Register highest application shutdown priority so Windows notifies us before mysqld.exe ($280)
+  RegisterLogoffPriority; // Register highest application shutdown priority so Windows notifies us before mysqld.exe ($280)
 
   if IsWindows64 then
     Bitness := '64-bit'
@@ -1258,17 +1258,20 @@ begin
   UpdateStatusAll;
   if Config.EnableModules.MySQL then
   begin
-    MySQL.MonitorGracefulShutdown;
-    if ShutdownBlockActive then
+    // Advance any in-progress MySQL graceful shutdown on each 1-second tick
+    MySQL.ResolveGracefulShutdown;
+
+    // If Windows logoff is currently held, update the on-screen reason or release the hold once MySQL exits
+    if LogoffBlockActive then
     begin
       BlockReason := MySQL.GetLogoffBlockReason;
       if BlockReason = '' then
       begin
-        ClearShutdownBlockReason(Handle);
-        ShutdownBlockActive := False;
+        ClearLogoffBlockReason(Handle);
+        LogoffBlockActive := False;
       end
       else
-        SetShutdownBlockReason(Handle, BlockReason);
+        SetLogoffBlockReason(Handle, BlockReason);
     end;
   end;
 end;
@@ -1360,18 +1363,18 @@ end;
 
 procedure TfMain.WMQueryEndSession(var Msg: TWMQueryEndSession);
 begin
-  if Config.EnableModules.MySQL and not MySQL.PermitSystemLogoff then
+  if Config.EnableModules.MySQL and not MySQL.PermitOperatingSystemLogoff then
   begin
-    if not ShutdownBlockActive then
-      ShutdownBlockActive := SetShutdownBlockReason(Handle, MySQL.GetLogoffBlockReason);
+    if not LogoffBlockActive then
+      LogoffBlockActive := SetLogoffBlockReason(Handle, MySQL.GetLogoffBlockReason);
     Msg.Result := 0;
   end
   else
   begin
-    if ShutdownBlockActive then
+    if LogoffBlockActive then
     begin
-      ClearShutdownBlockReason(Handle);
-      ShutdownBlockActive := False;
+      ClearLogoffBlockReason(Handle);
+      LogoffBlockActive := False;
     end;
     Msg.Result := 1;
   end;
@@ -1381,17 +1384,17 @@ procedure TfMain.WMEndSession(var Msg: TWMEndSession);
 begin
   if Msg.EndSession then
   begin
-    if ShutdownBlockActive then
+    if LogoffBlockActive then
     begin
-      ClearShutdownBlockReason(Handle);
-      ShutdownBlockActive := False;
+      ClearLogoffBlockReason(Handle);
+      LogoffBlockActive := False;
     end;
     miTerminateClick(nil);
   end
-  else if ShutdownBlockActive then
+  else if LogoffBlockActive then
   begin
-    ClearShutdownBlockReason(Handle);
-    ShutdownBlockActive := False;
+    ClearLogoffBlockReason(Handle);
+    LogoffBlockActive := False;
   end;
   inherited;
 end;
