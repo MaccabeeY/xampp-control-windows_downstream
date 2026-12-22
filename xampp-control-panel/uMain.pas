@@ -161,7 +161,7 @@ type
     FileZilla: tFileZilla;
     Mercury: tMercury;
     Tomcat: tTomcat;
-    LogoffBlockActive: Boolean;
+    LogoffBlockInProgress: Boolean;
     function TryGuessXamppVersion: string;
     procedure EditConfigLogs(ConfigFile: string);
     procedure GeneralPUClear;
@@ -1253,7 +1253,7 @@ end;
 
 procedure TfMain.TimerUpdateStatusTimer(Sender: TObject);
 var
-  BlockReason: string;
+  LogoffBlockReason: string;
 begin
   UpdateStatusAll;
   if Config.EnableModules.MySQL then
@@ -1261,17 +1261,17 @@ begin
     // Advance any in-progress MySQL graceful shutdown on each 1-second tick
     MySQL.ResolveGracefulShutdown;
 
-    // If Windows logoff is currently held, update the on-screen reason or release the hold once MySQL exits
-    if LogoffBlockActive then
+    // If we are blocking Operating System logoff, update the logoff (dark) screen "reason" or stop blocking logoff
+    if LogoffBlockInProgress then
     begin
-      BlockReason := MySQL.GetLogoffBlockReason;
-      if BlockReason = '' then
+      LogoffBlockReason := MySQL.GetLogoffBlockReason;
+      if LogoffBlockReason = '' then
       begin
         ClearLogoffBlockReason(Handle);
-        LogoffBlockActive := False;
+        LogoffBlockInProgress := False;
       end
       else
-        SetLogoffBlockReason(Handle, BlockReason);
+        SetLogoffBlockReason(Handle, LogoffBlockReason);
     end;
   end;
 end;
@@ -1365,16 +1365,16 @@ procedure TfMain.WMQueryEndSession(var Msg: TWMQueryEndSession);
 begin
   if Config.EnableModules.MySQL and not MySQL.PermitOperatingSystemLogoff then
   begin
-    if not LogoffBlockActive then
-      LogoffBlockActive := SetLogoffBlockReason(Handle, MySQL.GetLogoffBlockReason);
+    if not LogoffBlockInProgress then
+      LogoffBlockInProgress := SetLogoffBlockReason(Handle, MySQL.GetLogoffBlockReason);
     Msg.Result := 0;
   end
   else
   begin
-    if LogoffBlockActive then
+    if LogoffBlockInProgress then
     begin
       ClearLogoffBlockReason(Handle);
-      LogoffBlockActive := False;
+      LogoffBlockInProgress := False;
     end;
     Msg.Result := 1;
   end;
@@ -1384,17 +1384,17 @@ procedure TfMain.WMEndSession(var Msg: TWMEndSession);
 begin
   if Msg.EndSession then
   begin
-    if LogoffBlockActive then
+    if LogoffBlockInProgress then
     begin
       ClearLogoffBlockReason(Handle);
-      LogoffBlockActive := False;
+      LogoffBlockInProgress := False;
     end;
     miTerminateClick(nil);
   end
-  else if LogoffBlockActive then
+  else if LogoffBlockInProgress then
   begin
     ClearLogoffBlockReason(Handle);
-    LogoffBlockActive := False;
+    LogoffBlockInProgress := False;
   end;
   inherited;
 end;

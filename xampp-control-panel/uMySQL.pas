@@ -37,10 +37,10 @@ uses uMain;
 
 const
   cModuleName = 'MySQL';
-  cGracefulShutdownInactive = 0;     // Sentinel state indicating no graceful shutdown is currently in progress
-  cGracefulShutdownTimedOut = 1;     // Sentinel state indicating graceful shutdown timed out during Windows logoff
-  cGracefulShutdownWait     = 45000; // Maximum wait (45s) for large InnoDB buffer pool flushes before force-terminating
-  cSystemLogoffWait         = 3000;  // Initial wait (3s) during Windows logoff before displaying the darkened block screen
+  cGracefulShutdownNotInProgress = 0; // Sentinel state indicating no graceful shutdown is currently in progress
+  cGracefulShutdownTimedOut = 1;      // Sentinel state indicating graceful shutdown timed out during Windows logoff
+  cGracefulShutdownWait     = 45000;  // Maximum wait (45s) for large InnoDB buffer pool flushes before force-terminating
+  cSystemLogoffWait         = 3000;   // Initial wait (3s) during Windows logoff before displaying the darkened block screen
 
   { tMySQL }
 
@@ -302,15 +302,18 @@ var
   hProc: THandle;
 begin
   Result := True;
-  for i := 0 to PIDList.Count - 1 do
+  if isRunning then
   begin
-    pPID := integer(PIDList[i]);
-    hProc := OpenProcess(SYNCHRONIZE or PROCESS_QUERY_INFORMATION, False, pPID);
-    if hProc <> 0 then
+    for i := 0 to PIDList.Count - 1 do
     begin
-      if not ((WaitForSingleObject(hProc, 0) = WAIT_OBJECT_0) and GetExitCodeProcess(hProc, ExitCode) and (ExitCode = 0)) then
-        Result := False;
-      CloseHandle(hProc);
+      pPID := integer(PIDList[i]);
+      hProc := OpenProcess(SYNCHRONIZE or PROCESS_QUERY_INFORMATION, False, pPID);
+      if hProc <> 0 then
+      begin
+        if not ((WaitForSingleObject(hProc, 0) = WAIT_OBJECT_0) and GetExitCodeProcess(hProc, ExitCode) and (ExitCode = 0)) then
+          Result := False;
+        CloseHandle(hProc);
+      end;
     end;
   end;
 end;
@@ -322,11 +325,6 @@ begin
   begin
     Stop;
     Result := HasGracefulShutdownSucceeded;
-    if Result then
-    begin
-      AddLog(Format(_('Graceful %s shutdown successful'), [cModuleName]));
-      GracefulShutdownState := cGracefulShutdownInactive;
-    end;
   end
   else
     Result := True;
@@ -334,7 +332,7 @@ end;
 
 function tMySQL.GetLogoffBlockReason: string;
 begin
-  if (GracefulShutdownState = cGracefulShutdownInactive) or not isRunning then
+  if (GracefulShutdownState = cGracefulShutdownNotInProgress) or not isRunning then
     Result := ''
   else if (GracefulShutdownState = cGracefulShutdownTimedOut) or ((GetTickCount - GracefulShutdownState) >= cGracefulShutdownWait) then
     Result := _('MariaDB/MySQL failed to shut down gracefully - click Cancel')
@@ -347,50 +345,52 @@ var
   i, pPID: integer;
   hProc: THandle;
 begin
-  if GracefulShutdownState = cGracefulShutdownInactive then
-    Exit;
-
-  if not isRunning then
+  if GracefulShutdownState <> cGracefulShutdownNotInProgress then
   begin
-    AddLog(Format(_('Graceful %s shutdown successful'), [cModuleName]));
-    GracefulShutdownState := cGracefulShutdownInactive;
-    NetStatTable.UpdateTable;
-    Exit;
-  end;
-
-  if GracefulShutdownState = cGracefulShutdownTimedOut then
-    Exit;
-
-  for i := 0 to PIDList.Count - 1 do
-    SendGracefulShutdownSignal(integer(PIDList[i]));
-
-  if (GetTickCount - GracefulShutdownState) >= cGracefulShutdownWait then
-  begin
-    if not IsOperatingSystemEndingSession then
+    if HasGracefulShutdownSucceeded then
     begin
-      for i := 0 to PIDList.Count - 1 do
-      begin
-        pPID := integer(PIDList[i]);
-        hProc := OpenProcess(SYNCHRONIZE, False, pPID);
-        if hProc <> 0 then
-        begin
-          if WaitForSingleObject(hProc, 0) <> WAIT_OBJECT_0 then
-          begin
-            if TerminateProcessByID(pPID) then
-              AddLog(Format(_('Graceful %s shutdown failed or timed out (PID: %d); %s terminated successfully.'), [cModuleName, pPID, cModuleName]), ltError)
-            else
-              AddLog(Format(_('Graceful %s shutdown failed or timed out (PID: %d); %s termination failed (error %d).'), [cModuleName, pPID, cModuleName, GetLastError]), ltError);
-          end;
-          CloseHandle(hProc);
-        end;
-      end;
-      GracefulShutdownState := cGracefulShutdownInactive;
+      // Msg provided when graceful shutdown was triggered by a user "Stop" or an OS logoff
+      AddLog(Format(_('Graceful %s shutdown successful'), [cModuleName]));
+      GracefulShutdownState := cGracefulShutdownNotInProgress;
       NetStatTable.UpdateTable;
     end
-    else
+    else if GracefulShutdownState <> cGracefulShutdownTimedOut then
     begin
-      AddLog(Format(_('Graceful %s shutdown failed or timed out during Windows logoff.'), [cModuleName]), ltError);
-      GracefulShutdownState := cGracefulShutdownTimedOut;
+      for i := 0 to PIDList.Count - 1 do
+        SendGracefulShutdownSignal(integer(PIDList[i]));
+
+      if (GetTickCount - GracefulShutdownState) >= cGracefulShutdownWait then
+      begin
+        if not IsOperatingSystemEndingSession then
+        begin
+          for i := 0 to PIDList.Count - 1 do
+          begin
+            pPID := integer(PIDList[i]);
+            hProc := OpenProcess(SYNCHRONIZE, False, pPID);
+            if hProc <> 0 then
+            begin
+              if WaitForSingleObject(hProc, 0) <> WAIT_OBJECT_0 then
+              begin
+                if TerminateProcessByID(pPID) then
+                  // Msg provided when user "Stop", MySQL did not gracefully shutdown within TimedOut period, and automatic forced termination succeeded
+                  AddLog(Format(_('Graceful %s shutdown failed or timed out (PID: %d); forced %s termination succeeded.'), [cModuleName, pPID, cModuleName]), ltError)
+                else
+                  // Msg provided when user "Stop", MySQL did not gracefully shutdown within TimedOut period, and automatic forced termination failed (nothing more Control Panel can do)
+                  AddLog(Format(_('Graceful %s shutdown failed or timed out (PID: %d); forced %s termination failed (error %d).'), [cModuleName, pPID, cModuleName, GetLastError]), ltError);
+              end;
+              CloseHandle(hProc);
+            end;
+          end;
+          GracefulShutdownState := cGracefulShutdownNotInProgress;
+          NetStatTable.UpdateTable;
+        end
+        else
+        begin
+          // Msg provided when OS logoff is in progress, MySQL did not gracefully shutdown within TimedOut period
+          AddLog(Format(_('Graceful %s shutdown failed or timed out during Windows logoff.'), [cModuleName]), ltError);
+          GracefulShutdownState := cGracefulShutdownTimedOut;
+        end;
+      end;
     end;
   end;
 end;
@@ -429,7 +429,7 @@ begin
           CloseHandle(hProc);
         end;
       end;
-      GracefulShutdownState := cGracefulShutdownInactive;
+      GracefulShutdownState := cGracefulShutdownNotInProgress;
       NetStatTable.UpdateTable;
     end
     else
